@@ -7,11 +7,64 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     id uuid PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
     full_name text NOT NULL DEFAULT 'New teacher',
     institution_name text NOT NULL DEFAULT '',
+    is_2fa_enabled boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.profiles
     ADD COLUMN IF NOT EXISTS institution_name text NOT NULL DEFAULT '';
+ALTER TABLE public.profiles
+    ADD COLUMN IF NOT EXISTS is_2fa_enabled boolean NOT NULL DEFAULT false;
+
+CREATE OR REPLACE FUNCTION public.has_required_assurance()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+    SELECT COALESCE(
+        (
+            SELECT CASE
+                WHEN profile.is_2fa_enabled THEN (auth.jwt() ->> 'aal') = 'aal2'
+                ELSE true
+            END
+            FROM public.profiles AS profile
+            WHERE profile.id = auth.uid()
+        ),
+        false
+    );
+$function$;
+
+CREATE OR REPLACE FUNCTION public.set_profile_two_factor(p_enabled boolean)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+BEGIN
+    IF auth.uid() IS NULL OR (auth.jwt() ->> 'aal') IS DISTINCT FROM 'aal2' THEN
+        RAISE EXCEPTION 'A verified second factor is required';
+    END IF;
+
+    UPDATE public.profiles
+    SET is_2fa_enabled = p_enabled
+    WHERE id = auth.uid();
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'The account profile does not exist';
+    END IF;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.has_required_assurance()
+    FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.set_profile_two_factor(boolean)
+    FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.has_required_assurance()
+    TO authenticated;
+GRANT EXECUTE ON FUNCTION public.set_profile_two_factor(boolean)
+    TO authenticated;
 
 CREATE TABLE IF NOT EXISTS public.classes (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -359,8 +412,11 @@ REVOKE ALL PRIVILEGES ON TABLE
 FROM PUBLIC, anon, authenticated;
 
 GRANT USAGE ON SCHEMA public TO authenticated;
+GRANT USAGE ON SCHEMA public TO service_role;
 GRANT SELECT ON TABLE public.profiles TO authenticated;
-GRANT UPDATE (full_name, institution_name) ON TABLE public.profiles TO authenticated;
+GRANT SELECT, UPDATE ON TABLE public.profiles TO service_role;
+GRANT UPDATE (full_name, institution_name, is_2fa_enabled)
+    ON TABLE public.profiles TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
     public.classes,
     public.subjects,
@@ -600,3 +656,41 @@ CREATE POLICY holidays_owner_all
     TO authenticated
     USING (teacher_id = (SELECT auth.uid()))
     WITH CHECK (teacher_id = (SELECT auth.uid()));
+
+DROP POLICY IF EXISTS profiles_update_requires_aal2 ON public.profiles;
+CREATE POLICY profiles_update_requires_aal2
+    ON public.profiles
+    AS RESTRICTIVE
+    FOR UPDATE
+    TO authenticated
+    USING (public.has_required_assurance())
+    WITH CHECK (public.has_required_assurance());
+
+DO $block$
+DECLARE
+    table_name text;
+BEGIN
+    FOREACH table_name IN ARRAY ARRAY[
+        'classes',
+        'subjects',
+        'students',
+        'class_sessions',
+        'attendance_records',
+        'class_schedules',
+        'holidays'
+    ]
+    LOOP
+        EXECUTE pg_catalog.format(
+            'DROP POLICY IF EXISTS require_aal2_for_enabled_2fa ON public.%I',
+            table_name
+        );
+        EXECUTE pg_catalog.format(
+            'CREATE POLICY require_aal2_for_enabled_2fa ON public.%I '
+            'AS RESTRICTIVE FOR ALL TO authenticated '
+            'USING (public.has_required_assurance()) '
+            'WITH CHECK (public.has_required_assurance())',
+            table_name
+        );
+    END LOOP;
+END;
+$block$;

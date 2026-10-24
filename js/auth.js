@@ -1,6 +1,11 @@
 import { supabase } from "./supabaseClient.js";
 
 export async function logout() {
+  window.sessionStorage.removeItem("attendify:password-recovery-in-progress");
+  document.querySelectorAll('input[type="password"], [data-login-password], [name="new_password"]').forEach((input) => {
+    input.value = "";
+    if (input.matches("[data-login-password]")) input.type = "password";
+  });
   const { error } = await supabase.auth.signOut();
   if (error) throw error;
   window.location.replace("login.html");
@@ -35,6 +40,19 @@ function getPostLoginDestination() {
     : "dashboard.html";
 }
 
+function redirectToLogin(next) {
+  const params = new URLSearchParams();
+  const passwordChanged = window.sessionStorage.getItem("attendify:password-changed") === "1";
+  if (passwordChanged) {
+    window.sessionStorage.removeItem("attendify:password-changed");
+    params.set("passwordChanged", "1");
+  } else if (next) {
+    params.set("next", next);
+  }
+  const query = params.toString();
+  window.location.replace(`login.html${query ? `?${query}` : ""}`);
+}
+
 function showMessage(element, message, kind = "error") {
   if (!element) return;
   element.textContent = message;
@@ -60,7 +78,7 @@ function showToast(message) {
   }, 5000);
 }
 
-function formatAuthError(error, action) {
+export function formatAuthError(error, action) {
   const message = error.message?.toLowerCase() ?? "";
   if (message.includes("invalid login credentials")) {
     return "That email and password combination wasn’t recognized. Check your details and try again.";
@@ -164,32 +182,59 @@ async function updateTeacherIdentity(user) {
   });
 }
 
-function initializeLoginForm() {
-  const form = document.querySelector("[data-login-form]");
-  const message = document.querySelector("[data-auth-message]");
-  if (!form) return;
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    message.hidden = true;
-    setFormBusy(form, true, "Signing in…");
-
-    const formData = new FormData(form);
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: String(formData.get("email")).trim(),
-        password: String(formData.get("password")),
-      });
-      if (error) {
-        showMessage(message, formatAuthError(error, "sign in"));
-        return;
-      }
-      window.location.replace(getPostLoginDestination());
-    } catch (error) {
-      showMessage(message, formatAuthError(error, "sign in"));
-    } finally {
-      setFormBusy(form, false);
+async function needsEmailVerification(userId) {
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("is_2fa_enabled")
+    .eq("id", userId)
+    .maybeSingle();
+  if (profileError) {
+    const message = profileError.message?.toLowerCase() ?? "";
+    const missingPreference = profileError.code === "42703" ||
+      profileError.code === "PGRST204" ||
+      (message.includes("is_2fa_enabled") &&
+        (message.includes("column") || message.includes("schema cache")));
+    if (missingPreference) {
+      console.error("The two-factor database migration is not applied.");
+      return false;
     }
+    throw profileError;
+  }
+  if (!profile?.is_2fa_enabled) return false;
+
+  const { data, error } = await supabase.rpc("has_required_assurance");
+  if (error) throw error;
+  return data !== true;
+}
+
+async function handleAuthenticatedSession(session, isPrivate, isPublicAuthPage) {
+  let needsVerification;
+  try {
+    needsVerification = await needsEmailVerification(session.user.id);
+  } catch (error) {
+    console.error("Could not verify the email-authenticated session:", error);
+    if (isPrivate) {
+      const next = `${window.location.pathname}${window.location.search}`;
+      redirectToLogin(next);
+    }
+    return;
+  }
+
+  if (needsVerification) {
+    if (isPrivate) {
+      const next = `${window.location.pathname}${window.location.search}`;
+      redirectToLogin(next);
+    } else if (isPublicAuthPage && currentPage() !== "login.html") {
+      window.location.replace("login.html");
+    }
+    return;
+  }
+  if (isPublicAuthPage) {
+    window.location.replace(getPostLoginDestination());
+    return;
+  }
+  void updateTeacherIdentity(session.user).catch((error) => {
+    console.error("Could not update teacher identity:", error);
   });
 }
 
@@ -352,7 +397,6 @@ function initializeAuth() {
   const isPrivate = privatePages.has(page);
   const isPublicAuthPage = authPages.has(page);
 
-  initializeLoginForm();
   initializeSignupForm();
   initializeRecoveryForm();
   initializePasswordUpdateForm();
@@ -360,20 +404,20 @@ function initializeAuth() {
   initializeSignOut();
 
   supabase.auth.onAuthStateChange((event, session) => {
-    if (isPrivate && !session) {
-      const next = `${window.location.pathname}${window.location.search}`;
-      window.location.replace(`login.html?next=${encodeURIComponent(next)}`);
+    if (
+      session?.user &&
+      window.sessionStorage.getItem("attendify:password-recovery-in-progress") === "1"
+    ) {
       return;
     }
-    if (isPublicAuthPage && session) {
-      window.location.replace(getPostLoginDestination());
+    if (isPrivate && !session) {
+      const next = `${window.location.pathname}${window.location.search}`;
+      redirectToLogin(next);
       return;
     }
     if (session?.user) {
       window.setTimeout(() => {
-        void updateTeacherIdentity(session.user).catch((error) => {
-          console.error("Could not update teacher identity:", error);
-        });
+        void handleAuthenticatedSession(session, isPrivate, isPublicAuthPage);
       }, 0);
     }
   });
@@ -385,19 +429,13 @@ function initializeAuth() {
       }
 
       const session = data?.session;
-      if (isPrivate && !session) {
+      if (!session && isPrivate) {
         const next = `${window.location.pathname}${window.location.search}`;
-        window.location.replace(`login.html?next=${encodeURIComponent(next)}`);
-        return;
-      }
-      if (isPublicAuthPage && session) {
-        window.location.replace(getPostLoginDestination());
+        redirectToLogin(next);
         return;
       }
       if (session?.user) {
-        void updateTeacherIdentity(session.user).catch((profileError) => {
-          console.error("Could not update teacher identity:", profileError);
-        });
+        void handleAuthenticatedSession(session, isPrivate, isPublicAuthPage);
       }
     }).catch((error) => {
       console.error("Could not restore the authentication session:", error);

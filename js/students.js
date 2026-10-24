@@ -11,6 +11,8 @@ const importForm = document.querySelector("[data-import-form]");
 
 let teacherId = null;
 let classes = [];
+let subjectClassIds = new Set();
+let subjectSetupError = false;
 let students = [];
 let toastTimer = 0;
 let studentSaveInProgress = false;
@@ -187,8 +189,29 @@ function populateClassSelect(classIdForEdit = "") {
     importClass.append(new Option(`${classRow.name} · ${classRow.section}`, classRow.id));
   });
   importClass.disabled = activeClasses.length === 0;
-  document.querySelector("[data-open-student-form]").disabled = activeClasses.length === 0;
-  document.querySelector("[data-open-import-dialog]").disabled = activeClasses.length === 0;
+  const canAddStudents = activeClasses.length > 0 && subjectClassIds.size > 0;
+  document.querySelector("[data-open-student-form]").disabled = !canAddStudents;
+  document.querySelector("[data-open-import-dialog]").disabled = !canAddStudents;
+  renderStudentSetupWarning(activeClasses.length);
+}
+
+function renderStudentSetupWarning(activeClassCount) {
+  const warning = document.querySelector("[data-student-setup-warning]");
+  const message = document.querySelector("[data-student-setup-message]");
+  const canAddStudents = activeClassCount > 0 && subjectClassIds.size > 0 && !subjectSetupError;
+
+  warning.hidden = canAddStudents;
+  if (canAddStudents) return;
+
+  if (subjectSetupError) {
+    message.textContent = "Couldn’t verify the subject setup. Check your connection and reload before adding students.";
+  } else if (activeClassCount === 0 && classes.length === 0) {
+    message.textContent = "Add a class first, then add subjects before you can add students.";
+  } else if (activeClassCount === 0) {
+    message.textContent = "Reactivate or add an active class first, then add subjects before you can add students.";
+  } else {
+    message.textContent = "Add at least one subject to an active class before you can add students.";
+  }
 }
 
 function populateFormClassSelect(classIdForEdit = "") {
@@ -204,6 +227,13 @@ function populateFormClassSelect(classIdForEdit = "") {
 }
 
 function openStudentForm(student = null) {
+  if (!student && (
+    classes.every((classRow) => classRow.status !== "active")
+    || subjectClassIds.size === 0
+    || subjectSetupError
+  )) {
+    return;
+  }
   studentForm.reset();
   setFormError();
   editingStudentId = student?.id ?? null;
@@ -224,6 +254,13 @@ function openStudentForm(student = null) {
 async function saveStudent(event) {
   event.preventDefault();
   if (studentSaveInProgress) return;
+  if (!editingStudentId && (
+    classes.every((classRow) => classRow.status !== "active")
+    || subjectClassIds.size === 0
+    || subjectSetupError
+  )) {
+    return;
+  }
   setFormError();
   const formData = new FormData(studentForm);
   const payload = {
@@ -377,6 +414,14 @@ async function importStudents(event) {
   const submit = document.querySelector("[data-import-submit]");
   if (submit.disabled) return;
   setImportMessage("");
+
+  if (
+    classes.every((classRow) => classRow.status !== "active")
+    || subjectClassIds.size === 0
+    || subjectSetupError
+  ) {
+    return;
+  }
 
   const classId = String(new FormData(importForm).get("class_id") ?? "");
   const file = document.querySelector("[data-import-file]").files[0];
@@ -577,6 +622,26 @@ async function loadStudents() {
     if (studentError) throw studentError;
 
     classes = classData ?? [];
+    subjectSetupError = false;
+    const activeClassIds = classes
+      .filter((classRow) => classRow.status === "active")
+      .map((classRow) => classRow.id);
+    if (activeClassIds.length) {
+      const { data: subjectData, error: subjectError } = await supabase
+        .from("subjects")
+        .select("id, class_id")
+        .in("class_id", activeClassIds);
+      if (subjectError) {
+        console.error("Could not load subject setup:", subjectError);
+        subjectSetupError = true;
+        subjectClassIds = new Set();
+        showToast("Couldn’t verify subject setup. Reload the page before adding students.", "error");
+      } else {
+        subjectClassIds = new Set((subjectData ?? []).map((subject) => subject.class_id));
+      }
+    } else {
+      subjectClassIds = new Set();
+    }
     students = studentData ?? [];
     populateClassSelect();
     renderStudents();
@@ -602,6 +667,8 @@ async function initialize() {
     ["[data-open-student-form]", document.querySelector("[data-open-student-form]")],
     ["[data-student-count]", document.querySelector("[data-student-count]")],
     ["[data-student-footer]", document.querySelector("[data-student-footer]")],
+    ["[data-student-setup-warning]", document.querySelector("[data-student-setup-warning]")],
+    ["[data-student-setup-message]", document.querySelector("[data-student-setup-message]")],
     ["[data-student-submit]", document.querySelector("[data-student-submit]")],
     ["[data-student-form-error]", document.querySelector("[data-student-form-error]")],
     ["[data-student-toast]", document.querySelector("[data-student-toast]")],

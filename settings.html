@@ -48,10 +48,34 @@
                 <div><dt>Created</dt><dd data-settings-created>Loading…</dd></div>
               </dl>
             </section>
+            <section class="card settings-card" aria-labelledby="security-settings-title">
+              <div class="card-heading"><div><h2 id="security-settings-title">Security preferences</h2><p class="card-subtitle">Protect your account and request a password reset link by email.</p></div></div>
+              <label class="security-toggle-row" for="settings-two-factor">
+                <span><strong>Email code two-factor authentication</strong><small id="security-2fa-help" data-security-2fa-help>Require a 6-digit code sent to your email when signing in.</small></span>
+                <input id="settings-two-factor" class="security-toggle" type="checkbox" role="switch" data-security-2fa aria-describedby="security-2fa-help">
+              </label>
+              <button class="button button-secondary" type="button" data-start-password-change>Change password</button>
+            </section>
           </section>
         </div>
       </main>
     </div>
+    <dialog class="app-dialog" data-email-otp-dialog aria-labelledby="email-otp-dialog-title">
+      <form class="dialog-form" data-email-otp-form>
+        <div class="dialog-heading">
+          <div><p class="eyebrow">ACCOUNT SECURITY</p><h2 id="email-otp-dialog-title" data-email-otp-dialog-title>Verify your email</h2></div>
+          <button class="dialog-close" type="button" aria-label="Close dialog" data-close-email-otp-dialog>×</button>
+        </div>
+        <p class="dialog-description" data-email-otp-description>A 6-digit verification code will be sent to your email.</p>
+        <label class="auth-field"><span>6-digit email code</span><input type="text" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required></label>
+        <p class="class-form-error" data-email-otp-error role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button class="button button-secondary" type="button" data-cancel-email-otp>Cancel</button>
+          <button class="button button-secondary" type="button" data-resend-email-otp>Resend code</button>
+          <button class="button button-primary" type="submit" data-submit-email-otp>Verify code</button>
+        </div>
+      </form>
+    </dialog>
     <div class="class-toast" data-settings-toast role="status" aria-live="polite" hidden></div>
   </body>
 </html>

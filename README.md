@@ -1,5 +1,5 @@
 # Attendify Pro
-
+To View Project, Use the link: https://mnoumanhabib20.github.io/student-ams
 Attendify Pro is a modern, lightweight SaaS Student Management & Attendance Tracking System built for teachers. It provides a responsive workspace for organizing classes, managing student rosters, recording attendance, and reviewing student-wise attendance summaries.
 
 ## Key Features
@@ -13,6 +13,7 @@ Attendify Pro is a modern, lightweight SaaS Student Management & Attendance Trac
 - **One-click formatted Excel (`.xlsx`) export** for attendance reports, including report metadata, percentage-formatted data, and class averages, powered by SheetJS.
 - **Persistent teacher workspace profile header** displaying the teacher's name, initials, and institution.
 - **Supabase authentication and row-level security** for teacher-owned application data.
+- **Password plus email-code two-factor sign-in** with server-side, session-bound verification, plus password resets using Supabase Auth email links.
 - **Responsive navigation and interface** for desktop, tablet, and mobile screens.
 
 ## Tech Stack
@@ -68,7 +69,24 @@ In the Supabase dashboard, configure **Authentication → URL Configuration** wi
 
 The schema script creates the application tables, relationships, indexes, profile bootstrap behavior, grants, and RLS policies. It is intended to be run in the Supabase SQL Editor; review it before applying it to an existing database.
 
-For an existing database, run [`sql/migrations/preserve_student_attendance_history.sql`](./sql/migrations/preserve_student_attendance_history.sql) in the SQL Editor. Student removal now marks the record inactive and records its exit timestamp; the immutable student UUID keeps prior attendance linked and available to reports. Inactive records that predate this migration use their existing `updated_at` as the best available exit-date estimate.
+For an existing database, run [`sql/migrations/add_security_settings.sql`](./sql/migrations/add_security_settings.sql), [`sql/migrations/email_two_factor.sql`](./sql/migrations/email_two_factor.sql), and [`sql/migrations/preserve_student_attendance_history.sql`](./sql/migrations/preserve_student_attendance_history.sql) in the SQL Editor, in that order. The email two-factor migration replaces authenticator AAL2 checks with a server-verified email code bound to the current Supabase session. Run it after the base schema on new installs as well.
+
+### Configure account security
+
+Email two-factor sign-in keeps the password as the first step and sends a 6-digit, single-use code to the account's confirmed email address. The Supabase Edge Function `email-mfa` sends mail through Resend; configure a verified sender and set these Supabase Function secrets without committing them:
+
+```sh
+supabase login
+supabase link --project-ref okodqgmlvzxlhqmzqngn
+supabase secrets set --project-ref okodqgmlvzxlhqmzqngn RESEND_API_KEY=your_resend_api_key EMAIL_FROM="Attendify Pro <security@your-verified-domain.example>" EMAIL_OTP_PEPPER=your_long_random_secret
+supabase functions deploy email-mfa --project-ref okodqgmlvzxlhqmzqngn
+```
+
+Before deploying, apply [`sql/migrations/email_two_factor.sql`](./sql/migrations/email_two_factor.sql) in the Supabase SQL Editor after `add_security_settings.sql`. Replace the example Resend key and sender with your own Resend API key and verified sender address. Generate a unique, random `EMAIL_OTP_PEPPER` with at least 32 characters and keep it private; never share or commit these values. Supabase supplies `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to deployed Edge Functions. The OTP migration limits resends and attempts, expires codes after 10 minutes, stores only keyed hashes, and enforces verification in database RLS. Existing authenticator factors are no longer used by the application; the OTP flow does not require configuring a TOTP factor in Supabase.
+
+If the Edge Function reports `PGRST202` even though the OTP RPCs exist, refresh the PostgREST schema cache by running `NOTIFY pgrst, 'reload schema';` in the Supabase SQL Editor, then retry the request.
+
+Password changes use Supabase Auth's password-recovery link. In **Authentication → Email Templates → Reset Password**, make sure the message includes the recovery link placeholder `{{ .ConfirmationURL }}`. The link returns the user to `reset-password.html`, where Supabase Auth validates the recovery session before the new password is saved. Configure a production SMTP provider in **Authentication → SMTP Settings**; Supabase's default mail service is restricted and may not deliver to arbitrary recipients. Add the app's deployed and local `reset-password.html` URLs to the allowed redirect URLs.
 
 ### 4. Run the application
 

@@ -6,7 +6,9 @@
     <meta name="theme-color" content="#142b4a">
     <title>Sign in · Attendify Pro</title>
     <link rel="stylesheet" href="assets/css/styles.css">
+    <script src="https://unpkg.com/lucide@latest"></script>
     <script type="module" src="js/auth.js"></script>
+    <script type="module" src="js/login.js"></script>
   </head>
   <body class="auth-page">
     <main class="auth-layout">
@@ -33,13 +35,25 @@
             <h2>Sign in to your account</h2>
             <p class="auth-description">Enter your details to continue to your workspace.</p>
             <p class="auth-message" data-auth-message role="status" aria-live="polite" hidden></p>
-            <form class="auth-form" data-login-form>
+            <form class="auth-form" data-login-form autocomplete="off">
               <label class="auth-field"><span>Email address</span><input type="email" name="email" autocomplete="email" placeholder="you@school.edu" required></label>
-              <label class="auth-field"><span>Password</span><input type="password" name="password" autocomplete="current-password" placeholder="Enter your password" required></label>
+              <div class="auth-field"><label for="login-password">Password</label><span class="password-input-wrap"><input id="login-password" type="password" name="password" autocomplete="new-password" placeholder="Enter your password" required data-login-password><button class="password-visibility-button" type="button" data-password-visibility aria-label="Show password" aria-pressed="false"><svg data-lucide="eye" aria-hidden="true"></svg></button></span></div>
               <button class="button button-primary auth-submit" type="submit">Sign in</button>
             </form>
             <button class="auth-text-button" type="button" data-show-recovery>Forgot your password?</button>
             <p class="auth-switch">New to Attendify? <a href="signup.html">Create an account</a></p>
+          </div>
+          <div data-login-verification-panel hidden>
+            <p class="eyebrow">EXTRA SECURITY</p>
+            <h2>Verify your sign-in</h2>
+            <p class="auth-description" data-verification-description>Enter the 6-digit code sent to your email.</p>
+            <p class="auth-message" data-verification-message role="status" aria-live="polite" hidden></p>
+            <form class="auth-form" data-login-verification-form autocomplete="off">
+              <label class="auth-field"><span>Email verification code</span><input type="text" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required></label>
+              <button class="button button-primary auth-submit" type="submit">Verify and sign in</button>
+            </form>
+            <button class="auth-text-button" type="button" data-resend-login-code>Resend code</button>
+            <button class="auth-text-button" type="button" data-cancel-login-verification>Back to sign in</button>
           </div>
           <div data-recovery-panel hidden>
             <p class="eyebrow">ACCOUNT RECOVERY</p>
