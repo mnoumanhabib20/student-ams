@@ -147,3 +147,8 @@ The schema also creates `class_schedules` and `holidays` for schedule and calend
 ├── settings.html
 └── students.html
 ```
+
+## Contributors
+
+- Shaban Faqar
+- M Nouman Habib
